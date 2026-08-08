@@ -1,0 +1,38 @@
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Python cache & build
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Large Datasets & Trained Model Binaries
+datasets/
+*.parquet
+*.csv
+*.pkl
+backend/ml/saved_models/*.pkl
+backend/ml/saved_models/*.txt
+
+# Environment & Credentials
+.env
+.env.local
+*.db
+*.sqlite3
+
+# Node & Frontend Build
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# System & IDE Artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

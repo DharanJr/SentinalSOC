@@ -1,0 +1,99 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime, timezone
+from backend.database import get_database
+from backend.models.incident import IncidentCreate
+from backend.modules import human_approval
+from backend.auth.deps import get_current_user, require_role
+
+router = APIRouter()
+
+
+class ActionRequest(BaseModel):
+    analyst: str = "analyst1"
+
+
+@router.get("/")
+async def list_incidents(
+    limit: int = 50,
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    response = db.table("incidents").select("*").order("created_at", desc=True).limit(limit).execute()
+    return response.data or []
+
+
+@router.get("/pending")
+async def pending_incidents(
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    response = (
+        db.table("incidents")
+        .select("*")
+        .eq("decision", "PENDING_APPROVAL")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return response.data or []
+
+
+@router.post("/")
+async def create_incident(
+    incident_in: IncidentCreate,
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    doc = incident_in.model_dump()
+    if doc.get("created_at") and isinstance(doc["created_at"], datetime):
+        doc["created_at"] = doc["created_at"].isoformat()
+    elif not doc.get("created_at"):
+        doc["created_at"] = datetime.now(timezone.utc).isoformat()
+    result = db.table("incidents").insert(doc).execute()
+    return result.data[0] if result.data else doc
+
+
+@router.get("/{incident_id}")
+async def get_incident(
+    incident_id: str,
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    response = db.table("incidents").select("*").eq("id", incident_id).execute()
+    incidents = response.data or []
+    if not incidents:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incidents[0]
+
+
+@router.post("/{incident_id}/approve")
+async def approve_incident(
+    incident_id: str,
+    body: Optional[ActionRequest] = None,
+    analyst: Optional[str] = Query(None),
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    analyst_name = analyst or (body.analyst if body else current_user.get("username", "analyst"))
+    try:
+        updated = await human_approval.approve(incident_id, analyst_name, db)
+        return updated
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{incident_id}/reject")
+async def reject_incident(
+    incident_id: str,
+    body: Optional[ActionRequest] = None,
+    analyst: Optional[str] = Query(None),
+    db=Depends(get_database),
+    current_user: dict = Depends(get_current_user),
+):
+    analyst_name = analyst or (body.analyst if body else current_user.get("username", "analyst"))
+    try:
+        updated = await human_approval.reject(incident_id, analyst_name, db)
+        return updated
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
