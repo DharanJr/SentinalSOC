@@ -5,6 +5,8 @@ import {
   ShieldAlert,
   Clock,
   CheckCircle,
+  ShieldCheck,
+  XCircle,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -69,6 +71,16 @@ export const Dashboard: React.FC = () => {
       color: '#F59E0B',
     },
     {
+      name: 'Approved (Simulated)',
+      value: summary?.approved_simulated ?? 0,
+      color: '#3B82F6',
+    },
+    {
+      name: 'Rejected',
+      value: summary?.rejected ?? 0,
+      color: '#EF4444',
+    },
+    {
       name: 'Auto Decisions (Simulated)',
       value: summary?.auto_resolved ?? 0,
       color: '#10B981',
@@ -100,7 +112,7 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         <div className="bg-[#111827] border border-[#1F2937] p-6 rounded-2xl">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -140,6 +152,34 @@ export const Dashboard: React.FC = () => {
           </div>
           <p className="text-3xl font-bold font-mono text-amber-400">
             {summary?.pending_approval ?? 0}
+          </p>
+        </div>
+
+        <div className="bg-[#111827] border border-[#1F2937] p-6 rounded-2xl">
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+              Approved (Simulated)
+            </span>
+            <span className="p-2 bg-blue-500/10 text-blue-400 rounded-lg border border-blue-500/20">
+              <ShieldCheck className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="text-3xl font-bold font-mono text-blue-300">
+            {summary?.approved_simulated ?? 0}
+          </p>
+        </div>
+
+        <div className="bg-[#111827] border border-[#1F2937] p-6 rounded-2xl">
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+              Rejected
+            </span>
+            <span className="p-2 bg-red-500/10 text-red-400 rounded-lg border border-red-500/20">
+              <XCircle className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="text-3xl font-bold font-mono text-red-400">
+            {summary?.rejected ?? 0}
           </p>
         </div>
 

@@ -56,5 +56,7 @@ export interface DashboardSummary {
   total_alerts: number;
   total_incidents: number;
   pending_approval: number;
+  approved_simulated: number;
+  rejected: number;
   auto_resolved: number;
 }

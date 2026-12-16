@@ -29,6 +29,18 @@ async def summary(
         pending_approval = 0
 
     try:
+        approved_res = db.table("incidents").select("*", count="exact").eq("decision", "APPROVED_SIMULATED").limit(1).execute()
+        approved_simulated = approved_res.count if approved_res.count is not None else len(approved_res.data or [])
+    except Exception:
+        approved_simulated = 0
+
+    try:
+        rejected_res = db.table("incidents").select("*", count="exact").eq("decision", "REJECTED").limit(1).execute()
+        rejected = rejected_res.count if rejected_res.count is not None else len(rejected_res.data or [])
+    except Exception:
+        rejected = 0
+
+    try:
         auto_res = db.table("incidents").select("*", count="exact").eq("decision", "AUTO_EXECUTED").limit(1).execute()
         auto_resolved = auto_res.count if auto_res.count is not None else len(auto_res.data or [])
     except Exception:
@@ -38,5 +50,7 @@ async def summary(
         "total_alerts": total_alerts,
         "total_incidents": total_incidents,
         "pending_approval": pending_approval,
+        "approved_simulated": approved_simulated,
+        "rejected": rejected,
         "auto_resolved": auto_resolved,
     }
