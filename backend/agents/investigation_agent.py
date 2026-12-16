@@ -7,19 +7,7 @@ in the graph data it's given. The graph traversal itself stays deterministic
 and testable — the LLM's job is explanation, not deciding facts, so it can't
 "hallucinate" which hosts were involved.
 """
-import os
-import json
-
-import anthropic
-
-_client = None
-
-
-def _get_client():
-    global _client
-    if _client is None:
-        _client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
-    return _client
+from backend.agents import llm_client
 
 
 SYSTEM_PROMPT = """You are a SOC investigation assistant. You are given a confirmed
@@ -38,26 +26,18 @@ no confirmed lateral movement yet rather than speculating."""
 
 def investigate(attack_path: list[str], attack_type: str, confidence: float) -> str:
     """Returns a natural-language investigation note. Falls back to a template
-    if no API key is configured, so the pipeline never breaks in a demo."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if not api_key:
-        return (
-            f"[LLM reasoning unavailable — no ANTHROPIC_API_KEY set] "
-            f"Path: {' -> '.join(attack_path)}. Detected type: {attack_type} "
-            f"(confidence {confidence:.2f})."
-        )
-
+    if the local LLM is unavailable, so the pipeline never breaks in a demo."""
     payload = {
         "attack_path": attack_path,
         "attack_type": attack_type,
         "confidence": confidence,
     }
 
-    client = _get_client()
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=300,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": json.dumps(payload)}],
-    )
-    return "".join(block.text for block in response.content if hasattr(block, "text"))
+    text = llm_client.explain(SYSTEM_PROMPT, payload, max_tokens=300)
+    if text is None:
+        return (
+            f"[LLM reasoning unavailable] "
+            f"Path: {' -> '.join(attack_path)}. Detected type: {attack_type} "
+            f"(confidence {confidence:.2f})."
+        )
+    return text

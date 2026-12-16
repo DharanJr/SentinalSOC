@@ -27,10 +27,12 @@ layer2_threshold_sweep.csv) rather than picked arbitrarily.
 IMPORTANT: `features` must be built in the exact order below — this MUST
 match the column order used in backend/ml/train_production_hybrid.py.
 """
-import pickle
+import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import joblib
+import numpy as np
 
 RF_MODEL_PATH = Path(__file__).resolve().parent.parent / "ml" / "saved_models" / "production_rf_model.pkl"
 ISO_MODEL_PATH = Path(__file__).resolve().parent.parent / "ml" / "saved_models" / "production_isolation_forest.pkl"
@@ -95,27 +97,93 @@ def _load_models():
     return _rf_model, _iso_model, _iso_threshold
 
 
+def _validate_features(features) -> list[float]:
+    """Validate and convert a 1D 78-element numeric feature vector into floats."""
+    if features is None or isinstance(features, (str, bytes, bytearray, dict)):
+        raise ValueError(
+            f"Expected a 1D sequence or 1D numpy array of {len(FEATURE_COLUMNS)} "
+            f"numeric features, got {type(features).__name__}."
+        )
+
+    if isinstance(features, np.ndarray):
+        if features.ndim != 1:
+            raise ValueError(
+                f"Expected a 1D numpy array of {len(FEATURE_COLUMNS)} features, "
+                f"got {features.ndim}D array with shape {features.shape}."
+            )
+        raw_items = features.tolist()
+    elif isinstance(features, Sequence):
+        raw_items = list(features)
+    else:
+        raise ValueError(
+            f"Expected a 1D sequence or 1D numpy array of {len(FEATURE_COLUMNS)} "
+            f"numeric features, got {type(features).__name__}."
+        )
+
+    if len(raw_items) != len(FEATURE_COLUMNS):
+        raise ValueError(
+            f"Expected exactly {len(FEATURE_COLUMNS)} features, got {len(raw_items)}."
+        )
+
+    validated: list[float] = []
+    for idx, value in enumerate(raw_items):
+        col_name = FEATURE_COLUMNS[idx]
+        if value is None or isinstance(value, (bool, np.bool_)):
+            raise ValueError(
+                f"Feature[{idx}] ({col_name}) must be a finite real number, "
+                f"got {type(value).__name__}."
+            )
+        if not isinstance(value, (int, float, np.integer, np.floating)):
+            raise ValueError(
+                f"Feature[{idx}] ({col_name}) must be a finite real number, "
+                f"got {type(value).__name__}."
+            )
+        num = float(value)
+        if not math.isfinite(num):
+            raise ValueError(
+                f"Feature[{idx}] ({col_name}) must be finite (not NaN or infinity), "
+                f"got {value}."
+            )
+        validated.append(num)
+
+    return validated
+
+
 def predict(features: list[float]) -> dict:
     """Return detection result for one feature vector, built in the exact
     order of FEATURE_COLUMNS.
 
     Return shape (same core keys as before, plus new transparency fields):
         is_attack:       bool  - final hybrid decision (unchanged interface)
-        confidence:       float - Layer 1's own confidence (unchanged interface)
-        detection_layer:  str   - "known_attack" | "novel_anomaly" | "benign"
-                                  lets decision_engine.py route novel-anomaly
-                                  alerts to a lower-trust / escalate-only tier,
-                                  since Layer 2 has lower precision than Layer 1
-        anomaly_score:    float - raw Layer 2 decision_function score, for
-                                  investigation/report transparency
+        confidence:      float - Layer 1 Random Forest ATTACK class (1) probability
+        detection_layer: str   - "known_attack" | "novel_anomaly" | "benign"
+                                 lets decision_engine.py route novel-anomaly
+                                 alerts to a lower-trust / escalate-only tier,
+                                 since Layer 2 has lower precision than Layer 1
+        anomaly_score:   float - raw Layer 2 decision_function score, for
+                                 investigation/report transparency
     """
+    validated_features = _validate_features(features)
     rf_model, iso_model, threshold = _load_models()
 
-    X = [features]
+    classes = getattr(rf_model, "classes_", None)
+    if classes is None:
+        raise ValueError("Random Forest model is missing 'classes_' metadata.")
+    attack_indices = [
+        i for i, cls in enumerate(classes)
+        if not isinstance(cls, (bool, np.bool_)) and cls == 1
+    ]
+    if not attack_indices:
+        raise ValueError(
+            f"Random Forest model classes_ {list(classes)!r} does not contain ATTACK class 1."
+        )
+    attack_idx = attack_indices[0]
+
+    X = [validated_features]
 
     rf_proba = rf_model.predict_proba(X)[0]
     rf_pred = rf_model.predict(X)[0]
-    rf_confidence = float(max(rf_proba))
+    attack_confidence = float(rf_proba[attack_idx])
     layer1_attack = bool(rf_pred == 1)
 
     anomaly_score = float(iso_model.decision_function(X)[0])
@@ -132,7 +200,7 @@ def predict(features: list[float]) -> dict:
 
     return {
         "is_attack": is_attack,
-        "confidence": rf_confidence,
+        "confidence": attack_confidence,
         "detection_layer": detection_layer,
         "anomaly_score": anomaly_score,
     }

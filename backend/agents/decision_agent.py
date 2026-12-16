@@ -9,19 +9,7 @@ safer: given the decision that was already made by the rule-based engine, it
 writes a natural-language justification an analyst can read, grounded only in
 the numbers it's handed.
 """
-import os
-import json
-
-import anthropic
-
-_client = None
-
-
-def _get_client():
-    global _client
-    if _client is None:
-        _client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
-    return _client
+from backend.agents import llm_client
 
 
 SYSTEM_PROMPT = """You are a SOC decision-support assistant. You are given: a
@@ -37,22 +25,14 @@ second-guess the decision itself; your job is only to explain it clearly."""
 
 def explain_decision(decision: dict, simulated_actions: list[dict]) -> str:
     """Returns a natural-language justification. Falls back to a template if
-    no API key is configured."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if not api_key:
+    the local LLM is unavailable."""
+    payload = {"decision": decision, "simulated_actions": simulated_actions}
+
+    text = llm_client.explain(SYSTEM_PROMPT, payload, max_tokens=250)
+    if text is None:
         return (
-            f"[LLM reasoning unavailable — no ANTHROPIC_API_KEY set] "
+            f"[LLM reasoning unavailable] "
             f"Chosen action: {decision['action']} ({decision['decision']}), "
             f"risk score {decision['risk_score']}."
         )
-
-    payload = {"decision": decision, "simulated_actions": simulated_actions}
-
-    client = _get_client()
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=250,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": json.dumps(payload)}],
-    )
-    return "".join(block.text for block in response.content if hasattr(block, "text"))
+    return text
