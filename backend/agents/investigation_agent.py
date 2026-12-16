@@ -12,18 +12,30 @@ import re
 from backend.agents import llm_client
 
 
-SYSTEM_PROMPT = """You are a SOC investigation assistant. You receive facts that
-were already computed by code. Write 2-4 plain sentences for a human analyst.
+SYSTEM_PROMPT_KNOWN = """You are a SOC investigation assistant. You receive facts that
+were already computed by code about a DETECTED ATTACK. Write 2-4 plain sentences for a
+human analyst.
 
 Rules:
 - Use ONLY the facts given. Never invent hosts, IPs, protocols, tools or events.
 - State attack_stage exactly as given.
 - If lateral_movement_confirmed is false, say the path is a single connection and do
   not claim lateral movement.
-- If attack_type is "novel_anomaly", say this is an unusual flow flagged by anomaly
-  detection and that no known attack is confirmed. Do not call any host an attacker.
 - Never say a host is compromised.
+- Do not describe this flow as an anomaly or as unconfirmed.
 - End with the suggested_next_step, in your own words."""
+
+SYSTEM_PROMPT_NOVEL = """You are a SOC investigation assistant. You receive facts that
+were already computed by code about an UNUSUAL FLOW flagged by anomaly detection. No known
+attack is confirmed. Write 2-4 plain sentences for a human analyst.
+
+Rules:
+- Use ONLY the facts given. Never invent hosts, IPs, protocols, tools or events.
+- Say this is an unusual flow flagged by anomaly detection and that no known attack is
+  confirmed. Do not call any host an attacker and do not say a host is compromised.
+- End with the suggested_next_step, in your own words."""
+
+SYSTEM_PROMPT = SYSTEM_PROMPT_KNOWN   # kept for backward compatibility
 
 
 def _stage_and_step(attack_type: str) -> tuple[str, str]:
@@ -93,6 +105,7 @@ def _template(facts: dict) -> str:
 
 _NEGATION = re.compile(r"\b(no|not|without|nothing|isn't|aren't|unconfirmed)\b|n't", re.IGNORECASE)
 _NOVEL_BANNED = ("attacker", "foothold", "exfiltrat", "exploit", "malicious", "this attack")
+_KNOWN_BANNED = ("anomal", "no known attack", "novel", "unusual flow", "not confirmed")
 
 
 def _is_acceptable(text: str, facts: dict) -> bool:
@@ -112,6 +125,8 @@ def _is_acceptable(text: str, facts: dict) -> bool:
         if "anomal" not in low:
             return False
     else:
+        if any(phrase in low for phrase in _KNOWN_BANNED):
+            return False
         stage = facts["attack_stage"]
         if not stage.startswith("Unclassified"):
             if stage.split(" (")[0].lower() not in low:
@@ -124,7 +139,8 @@ def investigate(attack_path: list[str], attack_type: str, confidence: float) -> 
     available AND its text agrees with the computed facts; otherwise a
     deterministic template. Never raises because the LLM is unavailable."""
     facts = _facts(attack_path, attack_type, confidence)
-    text = llm_client.explain(SYSTEM_PROMPT, facts, max_tokens=300)
+    prompt = SYSTEM_PROMPT_NOVEL if attack_type == "novel_anomaly" else SYSTEM_PROMPT_KNOWN
+    text = llm_client.explain(prompt, facts, max_tokens=300)
     if text is None or not _is_acceptable(text, facts):
         return _template(facts)
     return text
