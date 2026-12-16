@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from datetime import datetime, timezone
 
@@ -86,7 +86,9 @@ async def approve_incident(
     db=Depends(get_database),
     current_user: dict = Depends(require_role(["analyst", "admin"])),
 ):
-    analyst_name = current_user["username"]
+    analyst_name = current_user.get("username")
+    if not isinstance(analyst_name, str) or not analyst_name.strip():
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated analyst identity is missing")
 
     try:
         return await human_approval.approve(
@@ -106,7 +108,9 @@ async def reject_incident(
     db=Depends(get_database),
     current_user: dict = Depends(require_role(["analyst", "admin"])),
 ):
-    analyst_name = current_user["username"]
+    analyst_name = current_user.get("username")
+    if not isinstance(analyst_name, str) or not analyst_name.strip():
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated analyst identity is missing")
 
     try:
         return await human_approval.reject(

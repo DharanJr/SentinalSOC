@@ -80,6 +80,12 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
             </p>
           </div>
 
+          {mode === 'approve' && (
+            <p className="text-xs text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded-lg p-3">
+              Approval records a simulated decision only. No firewall or device action is executed.
+            </p>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-2">
               Analyst Decision Notes

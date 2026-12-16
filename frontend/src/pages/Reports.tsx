@@ -31,6 +31,17 @@ export const Reports: React.FC = () => {
       incident.report_text.trim().length > 0
   );
 
+  const decisionLabel = (decision: Incident['decision']) => {
+    switch (decision) {
+      case 'PENDING_APPROVAL': return 'Pending analyst review';
+      case 'APPROVED_SIMULATED': return 'Approved (simulated; no response action executed)';
+      case 'AUTO_EXECUTED': return 'Auto decision (simulated; no response action executed)';
+      case 'REJECTED': return 'Rejected';
+      case 'APPROVED_AND_EXECUTED': return 'Legacy state (unverified execution)';
+      default: return 'Unknown decision';
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -91,13 +102,16 @@ export const Reports: React.FC = () => {
                 </h4>
 
                 <p className="text-sm text-gray-200 leading-relaxed bg-gray-900/40 p-4 rounded-xl border border-gray-800 font-mono whitespace-pre-wrap break-words">
-                  {incident.report_text}
+                  {String(incident.report_text || '').replace(
+                    /^Decision: .*$/m,
+                    `Decision: ${decisionLabel(incident.decision)}`
+                  )}
                 </p>
               </div>
 
               <div className="flex items-center justify-between text-xs text-gray-400 pt-2 border-t border-gray-800 font-mono">
                 <span>
-                  Recommended Action:{' '}
+                  Proposed Response (Simulation Only):{' '}
                   <strong className="text-white">
                     {incident.recommended_action || 'Not specified'}
                   </strong>
@@ -105,8 +119,8 @@ export const Reports: React.FC = () => {
 
                 <span>
                   Decision Status:{' '}
-                  <strong className="text-emerald-400">
-                    {incident.decision || 'Not specified'}
+                  <strong className={incident.decision === 'REJECTED' ? 'text-red-400' : incident.decision === 'PENDING_APPROVAL' ? 'text-amber-400' : 'text-blue-300'}>
+                    {decisionLabel(incident.decision)}
                   </strong>
                 </span>
               </div>

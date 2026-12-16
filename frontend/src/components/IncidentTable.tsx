@@ -25,7 +25,6 @@ const getDecisionDisplay = (decision: string) => {
         icon: <Clock className="w-3.5 h-3.5" />,
       };
 
-    case 'APPROVED_AND_EXECUTED':
     case 'APPROVED_SIMULATED':
       return {
         label: 'APPROVED (SIMULATED)',
@@ -38,6 +37,13 @@ const getDecisionDisplay = (decision: string) => {
         label: 'REJECTED',
         style: 'bg-red-500/10 text-red-400 border-red-500/30',
         icon: <XCircle className="w-3.5 h-3.5" />,
+      };
+
+    case 'APPROVED_AND_EXECUTED':
+      return {
+        label: 'LEGACY STATE (UNVERIFIED)',
+        style: 'bg-gray-500/10 text-gray-400 border-gray-500/30',
+        icon: <ShieldCheck className="w-3.5 h-3.5" />,
       };
 
     default:
@@ -62,7 +68,7 @@ export const IncidentTable: React.FC<IncidentTableProps> = ({
             <tr>
               <th className="px-6 py-4">Incident ID</th>
               <th className="px-6 py-4">Attack Path</th>
-              <th className="px-6 py-4">Action</th>
+              <th className="px-6 py-4">Proposed Response (Simulation Only)</th>
               <th className="px-6 py-4">Risk Score</th>
               <th className="px-6 py-4">Decision</th>
               <th className="px-6 py-4 text-right">Actions</th>

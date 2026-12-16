@@ -69,7 +69,7 @@ export const Dashboard: React.FC = () => {
       color: '#F59E0B',
     },
     {
-      name: 'Auto Executed (Simulated)',
+      name: 'Auto Decisions (Simulated)',
       value: summary?.auto_resolved ?? 0,
       color: '#10B981',
     },
@@ -146,7 +146,7 @@ export const Dashboard: React.FC = () => {
         <div className="bg-[#111827] border border-[#1F2937] p-6 rounded-2xl">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-              Auto Executed (Simulated)
+              Auto Decisions (Simulated)
             </span>
             <span className="p-2 bg-emerald-500/10 text-emerald-400 rounded-lg border border-emerald-500/20">
               <CheckCircle className="w-5 h-5" />

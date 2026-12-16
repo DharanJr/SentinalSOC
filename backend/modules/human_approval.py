@@ -57,6 +57,7 @@ async def _update_decision(
         .update(update_data)
         .eq("id", str_id)
         .eq("decision", "PENDING_APPROVAL")
+        .select("*")
         .execute()
     )
 
