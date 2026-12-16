@@ -30,7 +30,8 @@ async def register(request: RegisterRequest, db=Depends(get_database)):
     user_doc = {
         "username": request.username,
         "hashed_password": hash_password(request.password),
-        "role": request.role,
+        # Public self-registration cannot grant privileged roles.
+        "role": "analyst",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     result = db.table("users").insert(user_doc).execute()

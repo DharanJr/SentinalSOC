@@ -24,17 +24,28 @@ async def get_current_user(
 
     token = credentials.credentials
     payload = decode_access_token(token)
-    if not payload or "sub" not in payload:
+    if not isinstance(payload, dict):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return {
-        "username": payload["sub"],
-        "role": payload.get("role", "analyst"),
-    }
+    username = payload.get("sub")
+    role = payload.get("role", "analyst")
+    if (
+        not isinstance(username, str)
+        or not username.strip()
+        or not isinstance(role, str)
+        or role not in {"analyst", "admin"}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return {"username": username, "role": role}
 
 
 def require_role(allowed_roles: list[str]):
