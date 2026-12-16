@@ -29,6 +29,9 @@ USAGE:
     .\\venv\\Scripts\\Activate.ps1
     python train_production_hybrid.py
 """
+import argparse
+import gc
+import os
 import time
 from pathlib import Path
 
@@ -42,6 +45,7 @@ OUT_DIR = Path(__file__).resolve().parent / "backend" / "ml" / "saved_models"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 TARGET_COLUMN = "is_attack"
+DEFAULT_N_JOBS = max(1, int(os.environ.get("TRAIN_N_JOBS", "2")))
 
 FEATURE_COLUMNS = [
     "Destination Port", "Flow Duration", "Total Fwd Packets", "Total Backward Packets",
@@ -78,8 +82,8 @@ ALL_FILES = [
     "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
 ]
 
-RF_PARAMS = dict(n_estimators=200, class_weight="balanced", random_state=42, n_jobs=-1)
-IF_PARAMS = dict(n_estimators=200, random_state=42, n_jobs=-1, contamination="auto")
+RF_PARAMS = dict(n_estimators=200, class_weight="balanced", random_state=42, n_jobs=DEFAULT_N_JOBS)
+IF_PARAMS = dict(n_estimators=200, random_state=42, n_jobs=DEFAULT_N_JOBS, contamination="auto")
 LOCKED_PERCENTILE = 2.0  # chosen from layer2_threshold_sweep.py results
 
 
@@ -96,8 +100,29 @@ def sanitize_label(lbl):
     return lbl_str
 
 
+def _downcast_integers_lossless(df: pd.DataFrame) -> pd.DataFrame:
+    """Losslessly narrow integer columns per file without altering float64 precision."""
+    if len(df) == 0:
+        return df
+    for col in df.select_dtypes(include=["integer"]).columns:
+        cmin = df[col].min()
+        cmax = df[col].max()
+        if cmin >= -128 and cmax <= 127:
+            df[col] = df[col].astype(np.int8)
+        elif cmin >= -32768 and cmax <= 32767:
+            df[col] = df[col].astype(np.int16)
+        elif cmin >= -2147483648 and cmax <= 2147483647:
+            df[col] = df[col].astype(np.int32)
+    return df
+
+
 def load_and_clean_all():
     dfs = []
+    label_col = None
+    missing_label_total = 0
+    inf_nan_total = 0
+    intra_dups_total = 0
+
     for name in ALL_FILES:
         file_path = INPUT_DIR / name
         if not file_path.exists():
@@ -105,72 +130,165 @@ def load_and_clean_all():
         try:
             df = pd.read_csv(file_path, low_memory=False, encoding="cp1252")
         except Exception:
-            df = pd.read_csv(file_path, low_memory=False, encoding="utf-8", errors="replace")
+            df = pd.read_csv(
+                file_path, low_memory=False, encoding="utf-8", encoding_errors="replace"
+            )
         df.columns = [c.strip() for c in df.columns]
-        print(f"  loaded {name}: {len(df):,} rows")
+        file_label_cols = [c for c in df.columns if c.lower() == "label"]
+        if not file_label_cols:
+            raise ValueError(f"Missing label column in {name}")
+        file_label_col = file_label_cols[0]
+        if label_col is None:
+            label_col = file_label_col
+
+        missing_feats = [c for c in FEATURE_COLUMNS if c not in df.columns]
+        if missing_feats:
+            raise ValueError(f"Missing feature columns in {name}: {missing_feats}")
+
+        raw_rows = len(df)
+        # Keep only required feature + label columns before cleaning
+        df = df[FEATURE_COLUMNS + [file_label_col]]
+
+        # Remove genuinely missing or blank labels before sanitize_label()
+        raw_labels = df[file_label_col]
+        missing_label_mask = raw_labels.isna() | (raw_labels.astype(str).str.strip() == "")
+        if missing_label_mask.any():
+            missing_label_total += int(missing_label_mask.sum())
+            df = df.loc[~missing_label_mask].copy()
+
+        df[file_label_col] = df[file_label_col].apply(sanitize_label)
+
+        # Clean inf/NaN and intra-file duplicates per file to bound concat memory
+        num_cols = df.select_dtypes(include=[np.number]).columns
+        df[num_cols] = df[num_cols].replace([np.inf, -np.inf], np.nan)
+        before_na = len(df)
+        df = df.dropna(subset=FEATURE_COLUMNS + [file_label_col])
+        inf_nan_total += before_na - len(df)
+
+        before_dup = len(df)
+        df = df.drop_duplicates()
+        intra_dups_total += before_dup - len(df)
+
+        # Narrow integers losslessly per file; keep float64 intact until after cross-file dedup.
+        df = _downcast_integers_lossless(df)
+
+        print(f"  loaded {name}: {raw_rows:,} raw -> {len(df):,} clean rows")
         dfs.append(df)
+        del df
 
     combined = pd.concat(dfs, ignore_index=True)
-    label_col = [c for c in combined.columns if c.lower() == "label"][0]
-    combined[label_col] = combined[label_col].apply(sanitize_label)
+    dfs.clear()
+    del dfs
+    gc.collect()
 
     before = len(combined)
     combined = combined.drop_duplicates()
-    print(f"Dropped {before - len(combined):,} exact duplicates")
+    cross_dups = before - len(combined)
+    gc.collect()
 
-    num_cols = combined.select_dtypes(include=[np.number]).columns
-    combined[num_cols] = combined[num_cols].replace([np.inf, -np.inf], np.nan)
-    before = len(combined)
-    combined = combined.dropna(subset=[c for c in FEATURE_COLUMNS + [label_col] if c in combined.columns])
-    print(f"Dropped {before - len(combined):,} rows with NaN/inf")
+    print(f"Dropped {missing_label_total:,} rows with missing/blank labels")
+    print(f"Dropped {inf_nan_total:,} rows with NaN/inf")
+    print(f"Dropped {intra_dups_total + cross_dups:,} exact duplicates")
 
-    combined[TARGET_COLUMN] = (combined[label_col] != "BENIGN").astype(int)
-    return combined, label_col
+    y = (combined[label_col] != "BENIGN").to_numpy(dtype=np.int8)
+
+    # Copy features column-by-column into float32 to avoid a full float64 copy
+    n_rows = len(combined)
+    X = np.empty((n_rows, len(FEATURE_COLUMNS)), dtype=np.float32)
+    for idx, col in enumerate(FEATURE_COLUMNS):
+        X[:, idx] = combined[col].to_numpy(dtype=np.float32, copy=False)
+
+    del combined
+    gc.collect()
+    return X, y
 
 
-def main():
+def main(n_jobs: int = DEFAULT_N_JOBS):
+    n_jobs = max(1, int(n_jobs))
+    rf_params = {**RF_PARAMS, "n_jobs": n_jobs}
+    if_params = {**IF_PARAMS, "n_jobs": n_jobs}
+
     print("=" * 80)
     print("  PRODUCTION HYBRID MODEL TRAINING (Layer 1 + Layer 2, all 5 days)")
     print("=" * 80)
     t0 = time.time()
 
     print("\nLoading and cleaning all 8 raw files...")
-    df, label_col = load_and_clean_all()
-    print(f"\nFinal dataset: {len(df):,} rows")
-    print(f"  ATTACK: {int(df[TARGET_COLUMN].sum()):,}")
-    print(f"  BENIGN: {int((df[TARGET_COLUMN]==0).sum()):,}")
+    X, y = load_and_clean_all()
+    n_total = len(y)
+    n_attack = int(y.sum())
+    n_benign = n_total - n_attack
+    print(f"\nFinal dataset: {n_total:,} rows (X dtype={X.dtype})")
+    print(f"  ATTACK: {n_attack:,}")
+    print(f"  BENIGN: {n_benign:,}")
 
-    X = df[FEATURE_COLUMNS]
-    y = df[TARGET_COLUMN]
-    X_benign = df.loc[df[TARGET_COLUMN] == 0, FEATURE_COLUMNS]
-
-    print(f"\n--- Training Layer 1 (RandomForest) on full dataset ---")
-    print(f"Hyperparameters: {RF_PARAMS}")
-    t_rf = time.time()
-    rf = RandomForestClassifier(**RF_PARAMS)
-    rf.fit(X, y)
-    print(f"Trained in {time.time() - t_rf:.2f}s")
-
-    print(f"\n--- Training Layer 2 (IsolationForest) on all-days BENIGN ---")
-    print(f"Hyperparameters: {IF_PARAMS}")
-    print(f"Training rows (BENIGN only): {len(X_benign):,}")
-    t_if = time.time()
-    iso = IsolationForest(**IF_PARAMS)
-    iso.fit(X_benign)
-    print(f"Trained in {time.time() - t_if:.2f}s")
-
-    train_scores = iso.decision_function(X_benign)
-    threshold = float(np.percentile(train_scores, LOCKED_PERCENTILE))
-    print(f"\nLayer 2 threshold (locked at {LOCKED_PERCENTILE}th percentile "
-          f"of train-BENIGN scores): {threshold:.6f}")
-
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     rf_path = OUT_DIR / "production_rf_model.pkl"
     iso_path = OUT_DIR / "production_isolation_forest.pkl"
     threshold_path = OUT_DIR / "production_layer2_threshold.txt"
 
-    joblib.dump(rf, rf_path)
-    joblib.dump(iso, iso_path)
-    threshold_path.write_text(str(threshold))
+    pid = os.getpid()
+    rf_tmp = OUT_DIR / f".{rf_path.name}.{pid}.tmp"
+    iso_tmp = OUT_DIR / f".{iso_path.name}.{pid}.tmp"
+    threshold_tmp = OUT_DIR / f".{threshold_path.name}.{pid}.tmp"
+    staged_pairs = [
+        (rf_tmp, rf_path),
+        (iso_tmp, iso_path),
+        (threshold_tmp, threshold_path),
+    ]
+
+    try:
+        print(f"\n--- Training Layer 1 (RandomForest) on full dataset ---")
+        print(f"Hyperparameters: {rf_params}")
+        t_rf = time.time()
+        rf = RandomForestClassifier(**rf_params)
+        rf.fit(X, y)
+        print(f"Trained in {time.time() - t_rf:.2f}s")
+
+        # Stage Layer 1 to a temp file immediately and free it before allocating X_benign.
+        joblib.dump(rf, rf_tmp)
+        del rf
+        gc.collect()
+        print(f"Staged Layer 1 model: {rf_tmp}")
+
+        benign_mask = y == 0
+        del y
+        X_benign = np.ascontiguousarray(X[benign_mask], dtype=np.float32)
+        del X, benign_mask
+        gc.collect()
+
+        print(f"\n--- Training Layer 2 (IsolationForest) on all-days BENIGN ---")
+        print(f"Hyperparameters: {if_params}")
+        print(f"Training rows (BENIGN only): {len(X_benign):,}")
+        t_if = time.time()
+        iso = IsolationForest(**if_params)
+        iso.fit(X_benign)
+        print(f"Trained in {time.time() - t_if:.2f}s")
+
+        train_scores = iso.decision_function(X_benign)
+        del X_benign
+        gc.collect()
+        threshold = float(np.percentile(train_scores, LOCKED_PERCENTILE))
+        del train_scores
+        gc.collect()
+        print(f"\nLayer 2 threshold (locked at {LOCKED_PERCENTILE}th percentile "
+              f"of train-BENIGN scores): {threshold:.6f}")
+
+        joblib.dump(iso, iso_tmp)
+        del iso
+        gc.collect()
+        threshold_tmp.write_text(str(threshold))
+
+        # Verify all staged artifacts exist and are non-empty before promoting.
+        for tmp_file, _ in staged_pairs:
+            if not tmp_file.exists() or tmp_file.stat().st_size == 0:
+                raise RuntimeError(f"Staged artifact missing or empty: {tmp_file}")
+
+        for tmp_file, prod_file in staged_pairs:
+            os.replace(tmp_file, prod_file)
+    finally:
+        for tmp_file, _ in staged_pairs:
+            tmp_file.unlink(missing_ok=True)
 
     print(f"\nSaved:")
     print(f"  {rf_path}")
@@ -187,4 +305,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Train SentinelSOC production hybrid models.")
+    parser.add_argument(
+        "--n-jobs",
+        type=int,
+        default=DEFAULT_N_JOBS,
+        help=f"Parallel worker count for estimators (default: {DEFAULT_N_JOBS}, or TRAIN_N_JOBS env var).",
+    )
+    args = parser.parse_args()
+    main(n_jobs=args.n_jobs)
