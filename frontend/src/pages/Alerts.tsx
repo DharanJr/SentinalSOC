@@ -14,7 +14,7 @@ export const Alerts: React.FC = () => {
   useEffect(() => {
     const fetchAlerts = async () => {
       try {
-        const response = await api.get('/alerts');
+        const response = await api.get('/alerts/');
         setAlerts(response.data);
       } catch (err) {
         console.error('Failed to fetch alerts', err);

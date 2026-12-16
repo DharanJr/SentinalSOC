@@ -1,12 +1,13 @@
+
 import React, { useState } from 'react';
-import { X, CheckCircle, XCircle } from 'lucide-react';
+import { X, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { Incident } from '../types';
 
 interface ApprovalModalProps {
   incident: Incident;
   mode: 'approve' | 'reject';
   onClose: () => void;
-  onConfirm: (incidentId: string, comments: string) => void;
+  onConfirm: (incidentId: string, comments: string) => Promise<void>;
 }
 
 export const ApprovalModal: React.FC<ApprovalModalProps> = ({
@@ -16,10 +17,20 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   onConfirm,
 }) => {
   const [comments, setComments] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(incident.id, comments);
+
+    if (submitting) return;
+
+    setSubmitting(true);
+
+    try {
+      await onConfirm(incident.id, comments);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -39,46 +50,76 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
               </>
             )}
           </h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors">
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="text-gray-400 hover:text-white transition-colors disabled:opacity-40"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div className="p-4 rounded-lg bg-gray-900/60 border border-gray-800 text-xs font-mono space-y-1.5 text-gray-300">
-            <p><span className="text-gray-500">Incident ID:</span> #{incident.id}</p>
-            <p><span className="text-gray-500">Recommended Action:</span> {incident.recommended_action}</p>
-            <p><span className="text-gray-500">Risk Score:</span> {incident.risk_score}</p>
+            <p>
+              <span className="text-gray-500">Incident ID:</span> #{incident.id}
+            </p>
+            <p>
+              <span className="text-gray-500">Recommended Action:</span>{' '}
+              {incident.recommended_action}
+            </p>
+            <p>
+              <span className="text-gray-500">Risk Score:</span>{' '}
+              {incident.risk_score}
+            </p>
+            <p>
+              <span className="text-gray-500">Current Decision:</span>{' '}
+              {incident.decision}
+            </p>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-2">
               Analyst Decision Notes
             </label>
+
             <textarea
               rows={3}
               value={comments}
               onChange={(e) => setComments(e.target.value)}
+              disabled={submitting}
               placeholder="Enter justification or SOC notes..."
-              className="w-full bg-gray-900 border border-gray-800 rounded-lg p-3 text-sm text-gray-200 focus:outline-none focus:border-blue-500 font-mono"
-            ></textarea>
+              className="w-full bg-gray-900 border border-gray-800 rounded-lg p-3 text-sm text-gray-200 focus:outline-none focus:border-blue-500 font-mono disabled:opacity-50"
+            />
+            <p className="text-xs text-gray-500 mt-1">
+              Notes are not saved to the database yet.
+            </p>
           </div>
 
           <div className="flex justify-end space-x-3 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-sm font-medium transition-colors"
+              disabled={submitting}
+              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
+
             <button
               type="submit"
-              className={`px-4 py-2 text-white rounded-lg text-sm font-medium transition-colors ${
-                mode === 'approve' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-red-600 hover:bg-red-500'
-              }`}
+              disabled={submitting || incident.decision !== 'PENDING_APPROVAL'}
+              className={`flex items-center gap-2 px-4 py-2 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${mode === 'approve'
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : 'bg-red-600 hover:bg-red-500'
+                }`}
             >
-              Confirm {mode === 'approve' ? 'Execution' : 'Rejection'}
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting
+                ? 'Processing...'
+                : `Confirm ${mode === 'approve' ? 'Approval' : 'Rejection'}`}
             </button>
           </div>
         </form>

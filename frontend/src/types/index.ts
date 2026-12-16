@@ -1,3 +1,4 @@
+
 export interface User {
   username: string;
   role: 'admin' | 'analyst';
@@ -21,7 +22,12 @@ export interface Incident {
   attack_path: string[] | string;
   recommended_action: string;
   risk_score: number;
-  decision: 'AUTO_EXECUTED' | 'PENDING_APPROVAL' | 'APPROVED_AND_EXECUTED' | 'REJECTED';
+  decision:
+  | 'AUTO_EXECUTED'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED_AND_EXECUTED'
+  | 'APPROVED_SIMULATED'
+  | 'REJECTED';
   approved_by?: string | null;
   report_text?: string | null;
   status: 'OPEN' | 'RESOLVED';
